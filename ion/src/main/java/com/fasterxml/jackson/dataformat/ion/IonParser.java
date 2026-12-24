@@ -307,6 +307,8 @@ public class IonParser
                             "Corrupt content to decode; underlying `IonReader` returned `null` text for non-null %s value",
                             _reader.getType()));
                 }
+                // [dataformats-binary#358]: verify maximum String length
+                _streamReadConstraints.validateStringLength(str.length());
                 return str;
             case VALUE_NUMBER_INT:
             case VALUE_NUMBER_FLOAT:
@@ -657,14 +659,12 @@ public class IonParser
                 } else if (IonType.isContainer(type) && !_reader.isNullValue()) {
                     // validate before stepping in, as `nextToken()` does
                     _streamReadConstraints.validateNestingDepth(baseDepth + _reader.getDepth() + 1);
-                    if (writer.isInStruct()) {
-                        writer.setFieldNameSymbol(_reader.getFieldNameSymbol());
-                    }
-                    writer.setTypeAnnotationSymbols(_reader.getTypeAnnotationSymbols());
+                    _copyNameAndAnnotations(writer);
                     writer.stepIn(type);
                     _reader.stepIn();
                 } else {
-                    writer.writeValue(_reader);
+                    _copyNameAndAnnotations(writer);
+                    _copyScalarValue(writer, type);
                     if (_reader.getDepth() == startDepth) {
                         break;
                     }
@@ -691,6 +691,40 @@ public class IonParser
         if (_ionValueCopyFailed) {
             throw _constructError(
 "Parser not usable: earlier attempt to read value as `IonValue` failed, leaving parser in undefined state");
+        }
+    }
+
+    // [dataformats-binary#358]: name length is validated as with `nextToken()`
+    private void _copyNameAndAnnotations(IonWriter writer) throws IOException {
+        if (writer.isInStruct()) {
+            final SymbolToken name = _reader.getFieldNameSymbol();
+            final String text = name.getText();
+            if (text != null) { // null if text of Symbol not known
+                _streamReadConstraints.validateNameLength(text.length());
+            }
+            writer.setFieldNameSymbol(name);
+        }
+        writer.setTypeAnnotationSymbols(_reader.getTypeAnnotationSymbols());
+    }
+
+    // [dataformats-binary#358]: String length is validated as with `getText()`
+    private void _copyScalarValue(IonWriter writer, IonType type) throws IOException {
+        if (type == IonType.STRING) {
+            final String text = _reader.stringValue();
+            if (text != null) { // null for `null.string`
+                _streamReadConstraints.validateStringLength(text.length());
+            }
+            writer.writeString(text);
+        } else if (type == IonType.SYMBOL) {
+            // null for `null.symbol`, but also for corrupt Symbol [dataformats-binary#818]
+            final SymbolToken symbol = _reader.symbolValue();
+            final String text = (symbol == null) ? null : symbol.getText();
+            if (text != null) { // null if text of Symbol not known
+                _streamReadConstraints.validateStringLength(text.length());
+            }
+            writer.writeSymbolToken(symbol);
+        } else {
+            writer.writeValue(_reader);
         }
     }
 
@@ -835,6 +869,10 @@ public class IonParser
             name = inStruct ? _reader.getFieldName() : null;
         } catch (IonException e) {
             return _reportCorruptContent(e);
+        }
+        // [dataformats-binary#358]: verify maximum name length
+        if (name != null) {
+            _streamReadConstraints.validateNameLength(name.length());
         }
         _parsingContext.setCurrentName(name);
         JsonToken t = _tokenFromType(type);
