@@ -16,7 +16,7 @@ Active maintainers:
 
 2.21.11 (not yet released)
 
-#NNN: (ion) Support `StreamReadConstraints.maxStringLength` and `maxNameLength`
+#939: (ion) Support `StreamReadConstraints.maxStringLength` and `maxNameLength`
   in Ion parser
   (partial fix for #358)
  (reported by @pjfanning)
